@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>PokéVendor</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0f1115; --card-bg: #181b22; --card-inner: #1e2129;
+    --border: #2a2e38; --text: #e8eaed; --text-muted: #7a8194;
+    --accent: #f6c843; --accent-bg: rgba(246,200,67,.1);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: 'Outfit', system-ui, sans-serif; min-height: 100vh; -webkit-tap-highlight-color: transparent; }
+  input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 0%,100% { opacity: .4; } 50% { opacity: 1; } }
+  .card-btn { transition: background .15s; cursor: pointer; }
+  .card-btn:hover { background: var(--card-inner) !important; }
+  img.card-thumb { width: 100%; height: 100%; object-fit: cover; }
+</style>
+</head>
+<body>
+
+<div style="background:linear-gradient(135deg,#1a1d26,#0f1115);border-bottom:1px solid var(--border);padding:24px 20px 20px">
+  <div style="max-width:640px;margin:0 auto">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+      <span style="font-size:28px">⚡</span>
+      <h1 style="font-size:22px;font-weight:800;letter-spacing:-.5px">PokéVendor</h1>
+    </div>
+    <p style="font-size:13px;color:var(--text-muted)">Cardmarket prijzen · Inkoopprijs berekenen</p>
+  </div>
+</div>
+
+<div id="app" style="max-width:640px;margin:0 auto;padding:20px 16px 40px"></div>
+
+<script>
+const PRESETS = [75, 80, 85, 90];
+
+let state = {
+  query: "",
+  results: [],
+  loading: false,
+  error: null,
+  selectedIdx: null,
+  percentage: 80,
+  customPct: "",
+};
+
+function nameColor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
+  return `hsl(${h % 360}, 50%, 30%)`;
+}
+
+function getPrice(card) {
+  const cm = card.cardmarket?.prices;
+  if (!cm) return { low: null, trend: null, avg: null };
+  return {
+    low: cm.lowPrice ?? null,
+    trend: cm.trendPrice ?? null,
+    avg: cm.averageSellPrice ?? cm.avg7 ?? cm.avg30 ?? null,
+  };
+}
+
+async function searchCards(query) {
+  const url = `https://api.pokemontcg.io/v2/cards?q=name:"${encodeURIComponent(query)}"&pageSize=30&select=id,name,set,number,rarity,images,cardmarket`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`API fout (${res.status})`);
+  const data = await res.json();
+  const cards = (data.data || [])
+    .filter(c => c.cardmarket?.prices)
+    .sort((a, b) => (b.cardmarket?.prices?.lowPrice || 0) - (a.cardmarket?.prices?.lowPrice || 0));
+  return cards;
+}
+
+async function doSearch() {
+  if (!state.query.trim()) return;
+  state.loading = true; state.error = null; state.results = []; state.selectedIdx = null;
+  render();
+  try {
+    const cards = await searchCards(state.query.trim());
+    if (!cards.length) state.error = "Geen resultaten gevonden met prijzen.";
+    else state.results = cards;
+  } catch (e) {
+    state.error = e.message;
+  }
+  state.loading = false;
+  render();
+}
+
+function esc(s) { return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+
+function priceTag(label, value, highlight) {
+  const bg = highlight ? "var(--accent-bg)" : "var(--card-inner)";
+  const border = highlight ? "2px solid var(--accent)" : "1px solid var(--border)";
+  const color = highlight ? "var(--accent)" : "var(--text)";
+  const size = highlight ? "28px" : "22px";
+  const display = value != null ? `€ ${value.toFixed(2)}` : "—";
+  return `<div style="background:${bg};border:${border};border-radius:12px;padding:12px 16px;text-align:center;flex:1;min-width:100px">
+    <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:var(--text-muted);margin-bottom:4px">${label}</div>
+    <div style="font-size:${size};font-weight:800;color:${color};font-family:'JetBrains Mono',monospace">${display}</div>
+  </div>`;
+}
+
+function render() {
+  const pct = state.percentage;
+  let html = "";
+
+  // Search
+  html += `<div style="display:flex;gap:8px;margin-bottom:12px">
+    <div style="position:relative;flex:1">
+      <input id="searchInput" type="text" value="${esc(state.query)}" placeholder="Zoek een kaart... bv. Charizard ex"
+        style="width:100%;padding:14px 16px 14px 44px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:15px;outline:none">
+      <span style="position:absolute;left:16px;top:15px;font-size:18px;opacity:.5">🔍</span>
+    </div>
+    <button id="searchBtn" style="padding:14px 24px;border-radius:12px;border:none;background:${state.loading?'var(--card-inner)':'var(--accent)'};color:${state.loading?'var(--text-muted)':'#000'};font-weight:700;font-size:14px;cursor:${state.loading?'wait':'pointer'};font-family:'Outfit',system-ui;flex-shrink:0">
+      ${state.loading ? '⏳' : 'Zoek'}
+    </button>
+  </div>`;
+
+  // Settings
+  html += `<div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+    <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:flex;align-items:center;gap:6px">
+    <span style="font-size:11px;font-weight:600;color:var(--text-muted)">INKOOP</span>`;
+  PRESETS.forEach(p => {
+    const a = pct === p && !state.customPct;
+    html += `<button onclick="state.percentage=${p};state.customPct='';render()" style="padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;font-weight:700;border:none;font-family:'JetBrains Mono',monospace;background:${a?'var(--accent-bg)':'transparent'};color:${a?'var(--accent)':'var(--text-muted)'};outline:${a?'2px solid var(--accent)':'none'}">${p}%</button>`;
+  });
+  html += `<input id="customPctInput" type="number" value="${state.customPct}" placeholder="%" min="1" max="100" style="width:48px;padding:4px 6px;background:var(--card-inner);border:${state.customPct?'2px solid var(--accent)':'1px solid var(--border)'};border-radius:6px;color:var(--text);font-size:12px;font-family:'JetBrains Mono',monospace;outline:none;text-align:center">
+  </div></div>`;
+
+  // Loading
+  if (state.loading) {
+    html += `<div style="text-align:center;padding:40px;color:var(--text-muted)">
+      <div style="font-size:32px;margin-bottom:12px;animation:spin 1s linear infinite;display:inline-block">⚡</div>
+      <div style="font-size:14px;animation:pulse 1.5s infinite">Prijzen ophalen...</div>
+    </div>`;
+  }
+
+  // Error
+  if (state.error) {
+    html += `<div style="background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.3);border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#ef4444;word-break:break-word">${state.error}</div>`;
+  }
+
+  // Results list
+  if (!state.loading && state.results.length && state.selectedIdx === null) {
+    html += `<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:14px;overflow:hidden">
+      <div style="padding:10px 14px;font-size:11px;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--border)">${state.results.length} resultaten — kies een kaart</div>`;
+    state.results.forEach((card, i) => {
+      const pr = getPrice(card);
+      const p = pr.low;
+      const b = p != null ? p * (pct / 100) : null;
+      const img = card.images?.small;
+      const borderB = i < state.results.length - 1 ? "border-bottom:1px solid var(--border);" : "";
+      html += `<button onclick="state.selectedIdx=${i};render()" class="card-btn" style="display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;background:transparent;border:none;text-align:left;color:var(--text);${borderB}">
+        <div style="width:44px;height:60px;border-radius:6px;overflow:hidden;flex-shrink:0;background:${nameColor(card.name+(card.set?.name||''))}">
+          ${img ? `<img src="${img}" class="card-thumb" onerror="this.style.display='none'">` : ''}
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:14px;font-weight:700">${esc(card.name)}</div>
+          <div style="font-size:11px;color:var(--text-muted)">${esc(card.set?.name||'?')} · ${card.number||'?'} · ${esc(card.rarity||'?')}</div>
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          ${p != null ? `<div style="font-size:13px;font-weight:800;font-family:'JetBrains Mono',monospace">€${p.toFixed(2)}</div>` : ''}
+          ${b != null ? `<div style="font-size:12px;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--accent)">→ €${b.toFixed(2)}</div>` : ''}
+        </div>
+      </button>`;
+    });
+    html += `</div>`;
+  }
+
+  // Detail
+  if (state.selectedIdx !== null && state.results[state.selectedIdx]) {
+    const sel = state.results[state.selectedIdx];
+    const pr = getPrice(sel);
+    const lp = pr.low;
+    const tp = pr.trend;
+    const ap = pr.avg;
+    const bp = lp != null ? lp * (pct / 100) : null;
+    const imgLarge = sel.images?.large || sel.images?.small;
+    const cmUrl = sel.cardmarket?.url || `https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(sel.name)}`;
+
+    html += `<div style="display:flex;flex-direction:column;gap:16px">
+      <button onclick="state.selectedIdx=null;render()" style="align-self:flex-start;background:var(--card-inner);border:1px solid var(--border);border-radius:8px;padding:6px 14px;color:var(--text-muted);font-size:13px;cursor:pointer;font-weight:600">← Terug</button>
+      <div style="background:var(--card-bg);border-radius:16px;border:1px solid var(--border);box-shadow:0 4px 24px rgba(0,0,0,.12);overflow:hidden">
+        <div style="display:flex;flex-wrap:wrap">
+          ${imgLarge ? `<div style="width:190px;flex-shrink:0;background:#0a0a0a;display:flex;align-items:center;justify-content:center;padding:14px">
+            <img src="${imgLarge}" alt="${esc(sel.name)}" style="width:100%;object-fit:contain;border-radius:8px;max-height:280px" onerror="this.parentElement.style.display='none'">
+          </div>` : ''}
+          <div style="padding:20px 24px;flex:1;min-width:240px;display:flex;flex-direction:column;gap:14px">
+            <div>
+              <div style="font-size:22px;font-weight:800">${esc(sel.name)}</div>
+              <div style="font-size:13px;color:var(--text-muted);margin-top:4px">
+                ${esc(sel.set?.name||'?')} · ${sel.number||'?'}/${sel.set?.printedTotal||sel.set?.total||'?'} · ${esc(sel.rarity||'?')}
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              ${priceTag("Laagste prijs", lp, false)}
+              ${priceTag(`Inkoopprijs (${pct}%)`, bp, true)}
+            </div>
+            <div style="background:var(--card-inner);border-radius:10px;padding:12px 16px;display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;font-size:13px">
+              ${tp != null ? `<div style="display:flex;justify-content:space-between"><span style="color:var(--text-muted)">Trendprijs</span><span style="font-weight:700;font-family:'JetBrains Mono',monospace">€${tp.toFixed(2)}</span></div>` : ''}
+              ${ap != null ? `<div style="display:flex;justify-content:space-between"><span style="color:var(--text-muted)">Gem. verkoopprijs</span><span style="font-weight:700;font-family:'JetBrains Mono',monospace">€${ap.toFixed(2)}</span></div>` : ''}
+            </div>
+            <a href="${cmUrl}" target="_blank" rel="noreferrer" style="display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:12px 20px;background:var(--accent);color:#000;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px">
+              Bekijk op Cardmarket
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // Empty
+  if (!state.loading && !state.results.length && !state.error) {
+    html += `<div style="text-align:center;padding:50px 20px;color:var(--text-muted)">
+      <div style="font-size:48px;margin-bottom:12px">🃏</div>
+      <div style="font-size:14px">Typ een kaartnaam en druk op <b style="color:var(--accent)">Zoek</b></div>
+      <div style="font-size:12px;margin-top:6px;opacity:.6">Prijzen van Cardmarket · Afbeeldingen van Pokemon TCG</div>
+    </div>`;
+  }
+
+  document.getElementById("app").innerHTML = html;
+
+  // Bind
+  const si = document.getElementById("searchInput");
+  if (si) {
+    si.addEventListener("input", e => { state.query = e.target.value; });
+    si.addEventListener("keydown", e => { if (e.key === "Enter" && !state.loading) doSearch(); });
+    si.focus();
+    si.setSelectionRange(si.value.length, si.value.length);
+  }
+  const sb = document.getElementById("searchBtn");
+  if (sb && !state.loading) sb.addEventListener("click", doSearch);
+  const cp = document.getElementById("customPctInput");
+  if (cp) {
+    cp.addEventListener("input", e => {
+      state.customPct = e.target.value;
+      const n = parseFloat(e.target.value);
+      if (!isNaN(n) && n > 0 && n <= 100) state.percentage = n;
+      render();
+    });
+  }
+}
+
+render();
+</script>
+</body>
+</html>
